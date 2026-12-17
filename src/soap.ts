@@ -228,7 +228,9 @@ export function parse(xml: Buffer, q: { name: string; id: string }, origin: stri
   check(data.children.length === 1 + entries.length + remaining.length);
   const parts = new Map<string, string>(),
     urls = new Set<string>();
-  for (const e of entries) {
+  // EIS can split downloaded and outstanding archives across the two lists.
+  let needsConfirmation = false;
+  for (const e of [...entries, ...remaining]) {
     const id = field(e, 'dsUid'),
       url = field(e, 'url');
     check(
@@ -236,9 +238,10 @@ export function parse(xml: Buffer, q: { name: string; id: string }, origin: stri
       'INVALID_MANIFEST',
     );
     check(!parts.has(id) || parts.get(id) === url, 'INVALID_MANIFEST');
+    if (e.name === 'preparedNotDownloadPartInfo' && !parts.has(id)) needsConfirmation = true;
     urls.add(url);
     parts.set(id, url);
   }
   check(!ready || parts.size, 'INVALID_MANIFEST');
-  return { kind: 'parts', ready, parts } as const;
+  return { kind: 'parts', ready, parts, needsConfirmation } as const;
 }

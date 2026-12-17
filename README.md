@@ -30,6 +30,8 @@ Route by json.kind. Each archive item contains binary.data, archiveIndex, bytes 
 
 **v1** (default) returns the full selection in one call or reports incompleteness. **v2** returns at most Page Size archives (default 10). Store each page and its cursor atomically. Use a new execution for large pages to bound retained execution history. After pending, wait at least ten seconds. After partial with no error, resume from the saved cursor. Set a workflow deadline. For errors, inspect error.retryable and retry only from a committed checkpoint. A repeat of the initial search creates a new requestId. Do not mix attempts.
 
+If EIS lists any archives only in preparedNotDownloadPartInfo, the node checks the combined manifest against the original archive count or the saved digest. A pending cursor carries neither. Resuming with such a cursor and additional archives in that list fails with INVALID_MANIFEST before downloading. Start a separate selection in this case.
+
 A v2 complete summary means the last page. Verify all global indices 1..N, unique dsUid values and SHA-256 of sorted uppercase IDs joined by LF without trailing LF. On replay, reject different bytes for the same requestId and dsUid. Only explicit noData produces empty. A missing summary is an interruption. See [v1](docs/contracts/v1.md) and [v2](docs/contracts/v2.md).
 
 ## Limits

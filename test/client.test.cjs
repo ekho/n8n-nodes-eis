@@ -267,3 +267,110 @@ test('byte boundaries require v2 progress and never mask hard, inline or time li
   a.deepEqual(inline.s.error, hard);
   a.equal(inline.s.continuation, null);
 });
+test('ready manifest rejects ambiguous identities and empty lists before GET', async () => {
+  const part = (id, link) =>
+    `<preparedPartInfo><dsUid>${id}</dsUid><url>${link}</url></preparedPartInfo>`;
+  const first = part(uid(1), url(1));
+  for (const entries of [
+    '',
+    first + part(uid(2), url(1)),
+    first + part(uid(1), url(2)),
+    first + part(uid(2), url(1)).replaceAll('preparedPartInfo', 'preparedNotDownloadPartInfo'),
+    first + part(uid(1), url(2)).replaceAll('preparedPartInfo', 'preparedNotDownloadPartInfo'),
+    part('G'.repeat(32), url(1)),
+    part(uid(1).slice(1), url(1)),
+  ]) {
+    const { s, calls, items } = await run(
+      { ...region, contractVersion: 2, pageSize: 1 },
+      1,
+      ({ xml }, i) =>
+        i === 2
+          ? ok(
+              reply(
+                xml,
+                1,
+                true,
+                '<isPreparationCompleted>true</isPreparationCompleted>' + entries,
+              ),
+            )
+          : undefined,
+    );
+    a.equal(s.status, 'failed');
+    a.equal(s.error.code, 'INVALID_MANIFEST');
+    a.equal(s.expectedArchiveCount, null);
+    a.equal(s.continuation, null);
+    a.equal(items.length, 0);
+    a.equal(calls.length, 2);
+  }
+});
+const remainingOnly = (xml, n) =>
+  reply(xml, n).replaceAll('preparedPartInfo', 'preparedNotDownloadPartInfo');
+test('ready undownloaded archives match the initial count for number and region', async () => {
+  for (const contractVersion of [1, 2]) {
+    const { s, items } = await run({ ...base, contractVersion, pageSize: 1 }, 1, ({ xml }, i) =>
+      i === 2 ? ok(remainingOnly(xml, 1)) : undefined,
+    );
+    a.equal(s.status, 'complete');
+    a.equal(s.expectedArchiveCount, 1);
+    a.equal(items[0].dsUid, contractVersion === 2 ? uid(1) : undefined);
+  }
+  const first = await run({ ...region, contractVersion: 2, pageSize: 1 }, 2, ({ xml }, i) =>
+    i === 2 ? ok(remainingOnly(xml, 2)) : undefined,
+  );
+  a.equal(first.s.status, 'partial');
+  a.equal(first.s.expectedArchiveCount, 2);
+  a.equal(first.items[0].dsUid, uid(1));
+  a.equal(first.s.manifestSha256, sha(uid(1) + '\n' + uid(2)));
+  const resume = { ...base, operation: resumeOp, continuation: first.s.continuation };
+  const last = await run(resume, 2, ({ xml }, i) =>
+    i === 1
+      ? ok(
+          reply(xml, 2).replace(/<preparedPartInfo>.*?<\/preparedPartInfo>/, (part) =>
+            part.replaceAll('preparedPartInfo', 'preparedNotDownloadPartInfo'),
+          ),
+        )
+      : undefined,
+  );
+  a.equal(last.s.status, 'complete');
+  a.equal(last.items[0].dsUid, uid(2));
+  a.equal(last.items[0].archiveIndex, 2);
+  const changed = await run(resume, 1, ({ xml }) => ok(remainingOnly(xml, 1)));
+  a.equal(changed.s.error.code, 'MANIFEST_CHANGED');
+  a.equal(changed.calls.length, 1);
+});
+test('undownloaded subset needs independent evidence of completeness', async () => {
+  const p = { ...region, contractVersion: 2 };
+  const short = await run(p, 2, ({ xml }, i) => (i === 2 ? ok(remainingOnly(xml, 1)) : undefined));
+  a.equal(short.s.error.code, 'MANIFEST_MISMATCH');
+  a.equal(short.calls.length, 2);
+  const pending = await run(p, 2, ({ xml }, i) => (i === 2 ? ok(reply(xml, 2, false)) : undefined));
+  const resumed = await run(
+    { ...base, operation: resumeOp, continuation: pending.s.continuation },
+    1,
+    ({ xml }) => ok(remainingOnly(xml, 1)),
+  );
+  a.equal(resumed.s.status, 'failed');
+  a.equal(resumed.s.error.code, 'INVALID_MANIFEST');
+  a.equal(resumed.s.continuation, null);
+  a.equal(resumed.calls.length, 1);
+});
+
+test('identical overlap is one archive and outstanding URLs must be trusted', async () => {
+  const overlap = await run(base, 1, ({ xml }, i) =>
+    i === 2
+      ? ok(
+          reply(xml).replace(
+            /<preparedPartInfo>.*?<\/preparedPartInfo>/,
+            (part) => part + part.replaceAll('preparedPartInfo', 'preparedNotDownloadPartInfo'),
+          ),
+        )
+      : undefined,
+  );
+  a.equal(overlap.s.status, 'complete');
+  a.equal(overlap.items.length, 1);
+  const unsafe = await run(base, 1, ({ xml }, i) =>
+    i === 2 ? ok(remainingOnly(xml, 1).replace(url(1), 'https://example.org/')) : undefined,
+  );
+  a.equal(unsafe.s.error.code, 'UNTRUSTED_URL');
+  a.equal(unsafe.calls.length, 2);
+});

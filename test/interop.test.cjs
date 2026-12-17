@@ -119,7 +119,15 @@ test(
           token: require('node:crypto').randomUUID(),
           budget: { ...budget(), bytes },
           send: async (x) => {
-            if (x.xml) return { status: 200, body: Buffer.from(reply(x.xml, 2)) };
+            if (x.xml)
+              return {
+                status: 200,
+                body: Buffer.from(
+                  job.continuation
+                    ? reply(x.xml, 2)
+                    : reply(x.xml, 2).replaceAll('preparedPartInfo', 'preparedNotDownloadPartInfo'),
+                ),
+              };
             gets.push(x.url);
             return { status: 200, body: x.url === url(1) ? archives[0] : second };
           },

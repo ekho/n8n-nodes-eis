@@ -151,6 +151,11 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
         continue;
       }
       // The service may change URL signatures or list order between polls.
+      // A pending cursor has neither the original count nor a verified digest.
+      check(
+        !res.needsConfirmation || initialCount !== undefined || c.manifestSha256,
+        'INVALID_MANIFEST',
+      );
       const ids = [...res.parts.keys()].sort();
       check(
         ids.length <= (operation === numberOp ? 10 : 1000) &&
