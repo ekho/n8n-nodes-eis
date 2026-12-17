@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Added EIS Extract for ZIP v1/v2 with archive checks, XML-to-JSON conversion, document metadata and linked summaries.
+
+## 0.1.1
 
 - Resume v2 at the first unserved ZIP when the aggregate byte budget ends a page. A hard per-file limit or zero progress still fails explicitly.
 

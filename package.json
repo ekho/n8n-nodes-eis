@@ -49,7 +49,8 @@
   "n8n": {
     "n8nNodesApiVersion": 1,
     "nodes": [
-      "dist/nodes/Eis/Eis.node.js"
+      "dist/nodes/Eis/Eis.node.js",
+      "dist/nodes/EisExtract/EisExtract.node.js"
     ],
     "strict": false,
     "credentials": [

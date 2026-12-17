@@ -1,6 +1,6 @@
 # n8n-nodes-eis
 
-Download original ZIP archives of public Russian procurement documents from the EIS getDocsIP service. One action node, 44-FZ / PRIZ, production endpoint only. Intended for self-hosted n8n. This is an independent, unverified community package. [Русский](README.ru.md)
+Download original ZIP archives of public Russian procurement documents from the EIS getDocsIP service. EIS downloads archives and EIS Extract converts their XML to JSON. 44-FZ / PRIZ, production endpoint only. Intended for self-hosted n8n. This is an independent, unverified community package. [Русский](README.ru.md)
 
 ## Install from npm
 
@@ -11,6 +11,16 @@ In self-hosted n8n, open **Settings → Community nodes → Install**, enter [n8
 ## Build from source
 
 Use Node.js 22.16+ compatible with your n8n version. The integration target is n8n 3.6.4. Build with `npm ci --legacy-peer-deps && npm test && npm pack`. In a **disposable** n8n user directory, install the resulting tarball into the nodes directory with `npm install --ignore-scripts --legacy-peer-deps /absolute/path/to/package.tgz`. Use the same version on every worker and restart the isolated processes.
+
+## EIS Extract
+
+Every document includes `xmlBytes` (uncompressed XML byte length). Disable **Include XML** (`includeXml`, default true) to omit the tree. Enable **Include XML Base64** (`includeXmlBase64`, default false) for `xmlBase64` from the exact original bytes. Validation always runs.
+
+Connect **EIS → EIS Extract → Switch** directly. Send the entire ordered ZIP v1 or v2 output, including summaries. Extract needs no credentials. It reads `binary.data` through n8n, verifies size, SHA-256 and ZIP CRC, then emits one JSON item per XML and forwards each summary unchanged. Keep a separate branch from EIS if you need the original ZIP.
+
+Switch on `{{ $json.kind }}`. Each `document` carries archive metadata, `fileName`, `xmlSha256`, `documentType`, a 19-digit `purchaseNumber` string and an `xml` tree. Elements have a qualified `name`, an array of `attributes` (name/value) and ordered `children` (elements or text). Repeated elements stay separate. Each output links to its immediate input. Treat extracted content as untrusted and limit execution history retention.
+
+The `summary` counts archives. A partial page can contain documents. A resumed complete page ends the selection, but Extract has no prior pages. Verify the saved prefix and full manifest before committing a selection. See [examples](https://github.com/ekho/n8n-nodes-eis/blob/main/docs/examples.md) and [limits](SECURITY.md).
 
 ## Access
 

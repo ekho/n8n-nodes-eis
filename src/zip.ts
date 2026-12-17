@@ -2,7 +2,7 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import { Failure } from './soap';
 
 // Only single-disk, unencrypted, non-ZIP64 stored/deflated files. Never extract paths.
-export function verifyZip(b: Buffer) {
+export function verifyZip(b: Buffer, visit?: (name: string, data: Buffer) => void) {
   const bad = () => {
     throw new Failure('INVALID_ZIP');
   };
@@ -69,6 +69,7 @@ export function verifyZip(b: Buffer) {
       const plain =
         method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(1, size) });
       if (plain.length !== size || crc32(plain) !== crc) bad();
+      visit?.(name.toString('utf8'), plain);
       pos += 46 + len + b.readUInt16LE(pos + 30) + b.readUInt16LE(pos + 32);
     }
     spans.sort((a, b) => a[0] - b[0]);

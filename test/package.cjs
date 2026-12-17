@@ -15,7 +15,9 @@ const expected = [
   ...p.n8n.credentials,
   'dist/icons/eis.svg',
   'dist/icons/eis.dark.svg',
-  ...['client', 'zip', 'transport', 'soap'].map((name) => 'dist/src/' + name + '.js'),
+  'dist/icons/extract.svg',
+  'dist/icons/extract.dark.svg',
+  ...['extract', 'client', 'zip', 'transport', 'soap'].map((name) => 'dist/src/' + name + '.js'),
   'docs/contracts/v1.md',
   'docs/contracts/v2.md',
 ];

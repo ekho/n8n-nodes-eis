@@ -48,10 +48,26 @@ workflow.nodes.push({
   position: [500, 0],
   parameters: {},
 });
-workflow.connections.EIS = { main: [[{ node: 'Read ZIP', type: 'main', index: 0 }]] };
+workflow.nodes.push({
+  id: randomUUID(),
+  type: 'n8n-nodes-eis.eisExtract',
+  typeVersion: 1,
+  name: 'Extract',
+  position: [500, -200],
+  parameters: {},
+});
+workflow.connections.EIS = {
+  main: [
+    [
+      { node: 'Extract', type: 'main', index: 0 },
+      { node: 'Read ZIP', type: 'main', index: 0 },
+    ],
+  ],
+};
 node.parameters.contractVersion = 1;
 write('workflows.json', [workflow]);
 node.parameters.contractVersion = 2;
+workflow.nodes[3].parameters = { includeXml: false, includeXmlBase64: true };
 trigger.type = 'n8n-nodes-base.webhook';
 trigger.typeVersion = 2;
 trigger.webhookId = randomUUID();
