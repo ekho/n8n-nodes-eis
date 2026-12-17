@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.tgz
+.env*
+.npmrc
+.DS_Store
+*.log
+pack.json
+
+/PROMPT.md
+/docs/architecture.md
+/docs/verification.md
+/docs/adr/
+/release-notes.md

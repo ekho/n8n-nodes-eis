@@ -1,0 +1,56 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_call:
+    outputs:
+      version:
+        value: ${{ jobs.check.outputs.version }}
+      checksum:
+        value: ${{ jobs.check.outputs.checksum }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      checksum: ${{ steps.pack.outputs.checksum }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --legacy-peer-deps
+      - name: Compute release from Conventional Commits
+        id: plan
+        run: node scripts/release.mjs --prepare
+      - run: npm run lint
+      - run: npm test
+      - name: Check package contents
+        id: pack
+        run: |
+          npm pack --json > pack.json
+          node test/package.cjs
+          echo "checksum=$(sha256sum ./*.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Install checked tarball in regular and queue mode
+        run: EIS_TARBALL="$PWD/$(node -p "require('./pack.json')[0].filename")" npm run integration
+      - name: Validate publication only for a new version
+        if: steps.plan.outputs.version != ''
+        run: npm publish ./*.tgz --ignore-scripts --dry-run --access public
+      - if: steps.plan.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-package
+          path: |
+            *.tgz
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,82 @@
+name: Publish
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eis-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.repository == 'ekho/n8n-nodes-eis' && needs.verify.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      CHECKSUM: ${{ needs.verify.outputs.checksum }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-package
+      - name: Create GitHub Release from the tested package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file="n8n-nodes-eis-$VERSION.tgz"
+          echo "$CHECKSUM  $file" | sha256sum --check
+          test -s release-notes.md
+          gh release create "v$VERSION" "$file" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "v$VERSION" --notes-file release-notes.md
+
+  publish:
+    needs: [verify, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      CHECKSUM: ${{ needs.verify.outputs.checksum }}
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Download and verify the GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="n8n-nodes-eis-$VERSION.tgz"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          echo "$CHECKSUM  $file" | sha256sum --check
+          tar -xOf "$file" package/package.json > manifest.json
+          node -e "const p=require('./manifest.json'); if(p.name !== 'n8n-nodes-eis' || p.version !== process.env.VERSION) process.exit(1)"
+      - name: Publish release asset via npm trusted publishing
+        run: |
+          file="n8n-nodes-eis-$VERSION.tgz"
+          expected="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+          url="https://registry.npmjs.org/n8n-nodes-eis/$VERSION"
+          status=$(curl -sS -o metadata.json -w '%{http_code}' "$url")
+          case "$status" in
+            404) npm publish "./$file" --tag latest --access public --ignore-scripts --provenance ;;
+            200) echo "Version exists, checking its integrity" ;;
+            *) exit 1 ;;
+          esac
+          for _ in {1..45}; do
+            if curl -fsS "$url" -o metadata.json; then
+              jq -e --arg hash "$expected" '.dist.integrity == $hash' metadata.json
+              exit 0
+            fi
+            sleep 8
+          done
+          exit 1

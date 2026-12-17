@@ -1,0 +1,78 @@
+{
+  "name": "n8n-nodes-eis",
+  "version": "0.1.0",
+  "description": "Download public procurement documents from the Russian EIS in n8n",
+  "scripts": {
+    "build": "n8n-node build",
+    "test": "npm run build && node --test test/*.test.cjs test/*.test.mjs",
+    "integration": "bash test/isolated.sh",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "prepublishOnly": "npm run lint && npm test",
+    "release:plan": "node scripts/release.mjs"
+  },
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "eis",
+    "procurement"
+  ],
+  "author": {
+    "name": "Boris Gorbylev",
+    "url": "https://github.com/ekho",
+    "email": "273418069+ekho@users.noreply.github.com"
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "saxes": "6.0.0"
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^1.6.4",
+    "@types/node": "^22.20.8",
+    "conventional-changelog": "^8.1.3",
+    "conventional-changelog-conventionalcommits": "^10.4.1",
+    "conventional-recommended-bump": "^12.1.1",
+    "eslint": "^9.39.4",
+    "n8n-workflow": "3.6.1",
+    "prettier": "^3.10.3",
+    "semver": "^7.8.6",
+    "typescript": "^5.9.3"
+  },
+  "files": [
+    "dist",
+    "README.ru.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "docs/contracts"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "nodes": [
+      "dist/nodes/Eis/Eis.node.js"
+    ],
+    "strict": false,
+    "credentials": [
+      "dist/credentials/EisApi.credentials.js"
+    ]
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/ekho/n8n-nodes-eis#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ekho/n8n-nodes-eis.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ekho/n8n-nodes-eis/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
