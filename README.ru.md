@@ -2,7 +2,13 @@
 
 Узел получает исходные ZIP с публичными документами закупок 44-ФЗ, подсистема PRIZ. Предназначен для собственного экземпляра n8n. Официальной верификации n8n нет. [English](README.md)
 
-## Установка и доступ
+## Установка из npm
+
+В собственном экземпляре n8n откройте **Settings → Community nodes → Install**, укажите [n8n-nodes-eis](https://www.npmjs.com/package/n8n-nodes-eis) и проверьте пакет перед подтверждением. В режиме очереди установите одну версию на main и всех workers. Для работы используйте тег latest. Тег bootstrap служит для первичной настройки публикации.
+
+Проверенный архив доступен в [GitHub Releases](https://github.com/ekho/n8n-nodes-eis/releases). Для сверки SHA-512 выполните `npm view n8n-nodes-eis@latest dist.integrity`.
+
+## Локальная сборка и доступ
 
 Для локальной сборки нужны Node.js от 22.16 и npm. Выполните `npm ci --legacy-peer-deps && npm test && npm pack`. В каталоге nodes изолированного n8n установите полученный файл командой `npm install --ignore-scripts --legacy-peer-deps /полный/путь/к/пакету.tgz`. Установите одну версию на main и workers, перезапустите тестовые процессы. Целевая версия n8n — 3.6.4.
 

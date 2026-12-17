@@ -2,9 +2,15 @@
 
 Download original ZIP archives of public Russian procurement documents from the EIS getDocsIP service. One action node, 44-FZ / PRIZ, production endpoint only. Intended for self-hosted n8n. This is an independent, unverified community package. [Русский](README.ru.md)
 
-## Local installation
+## Install from npm
 
-Use Node.js 22.16+ compatible with your n8n version. The integration target is n8n 3.6.4. Build with `npm ci --legacy-peer-deps && npm test && npm pack`. In a **disposable** n8n user directory, install the resulting tarball into the nodes directory with `npm install --ignore-scripts --legacy-peer-deps /absolute/path/to/package.tgz`. Use the same version on every worker and restart the isolated processes. No npm release is assumed.
+In self-hosted n8n, open **Settings → Community nodes → Install**, enter [n8n-nodes-eis](https://www.npmjs.com/package/n8n-nodes-eis) and review the package before confirming. For queue deployments install the same version on the main instance and all workers. Use the latest release, not the bootstrap tag.
+
+[Releases](https://github.com/ekho/n8n-nodes-eis/releases) include the tested npm tarball. You can compare the SHA-512 integrity with `npm view n8n-nodes-eis@latest dist.integrity`.
+
+## Build from source
+
+Use Node.js 22.16+ compatible with your n8n version. The integration target is n8n 3.6.4. Build with `npm ci --legacy-peer-deps && npm test && npm pack`. In a **disposable** n8n user directory, install the resulting tarball into the nodes directory with `npm install --ignore-scripts --legacy-peer-deps /absolute/path/to/package.tgz`. Use the same version on every worker and restart the isolated processes.
 
 ## Access
 
