@@ -80,3 +80,95 @@ test(
     a.throws(() => verifyPrefix(records, meta, null));
   },
 );
+
+test(
+  'v2 byte budget: commit a prefix, resume once and reject an oversized ZIP',
+  { skip: !process.env.EIS_LOADER },
+  async () => {
+    const { consumeV2 } = require(process.env.EIS_LOADER + '/consume-v2.cjs');
+    const { budget, collect, MiB } = require('../dist/src/client');
+    const { url } = require('./fixtures.cjs');
+    const params = { region: '63', date: '2026-12-10+04:00', type: 'epNotificationEF2020' };
+    const start = {
+      operation: regionOp,
+      contractVersion: 2,
+      pageSize: 10,
+      outputFormat: 'zip',
+      subsystemType: 'PRIZ',
+      orgRegion: params.region,
+      exactDate: params.date,
+      documentType44: params.type,
+      maxZipMiB: 1,
+    };
+    const archives = ['0173200001426002612', '0173200001426002613'].map((n) =>
+      zip(
+        '<export><epNotificationEF2020><commonInfo><purchaseNumber>' +
+          n +
+          '</purchaseNumber></commonInfo></epNotificationEF2020></export>',
+      ),
+    );
+    async function call(job, bytes, second = archives[1]) {
+      const items = [],
+        gets = [];
+      const pairedItem = { item: 0 };
+      const summary = await collect(
+        job.continuation
+          ? { ...start, operation: resumeOp, continuation: job.continuation }
+          : start,
+        {
+          token: require('node:crypto').randomUUID(),
+          budget: { ...budget(), bytes },
+          send: async (x) => {
+            if (x.xml) return { status: 200, body: Buffer.from(reply(x.xml, 2)) };
+            gets.push(x.url);
+            return { status: 200, body: x.url === url(1) ? archives[0] : second };
+          },
+          save: async (data, json) => items.push({ json, pairedItem, binary: { data } }),
+        },
+      );
+      items.push({ json: summary, pairedItem });
+      const result = await consumeV2(job, items, async (i) => items[i].binary.data);
+      return { summary, result, gets };
+    }
+    for (const remainder of [0, archives[1].length - 1]) {
+      const first = await call({ params }, archives[0].length + remainder);
+      a.equal(first.summary.error, null);
+      a.equal(first.result.status, 'partial');
+      a.equal(first.result.expected, 2);
+      a.equal(first.result.continuation.nextArchiveIndex, 2);
+      a.deepEqual(
+        first.result.parts.map((p) => p.index),
+        [1],
+      );
+      a.deepEqual(first.gets, remainder ? [url(1), url(2)] : [url(1)]);
+      const job = {
+        params,
+        expected: 2,
+        previous: first.result.parts,
+        continuation: first.result.continuation,
+      };
+      const last = await call(job, archives[1].length);
+      a.equal(last.result.status, 'complete');
+      a.equal(last.result.request, first.result.request);
+      a.equal(last.result.digest, first.result.digest);
+      a.equal(last.result.continuation, null);
+      a.deepEqual(last.gets, [url(2)]);
+      const parts = job.previous.concat(last.result.parts);
+      a.deepEqual(
+        parts.map((p) => p.index),
+        [1, 2],
+      );
+      a.equal(new Set(parts.map((p) => p.dsUid)).size, 2);
+      a.deepEqual(
+        parts.flatMap((p) => p.numbers),
+        ['0173200001426002612', '0173200001426002613'],
+      );
+      const bad = await call(job, 2 * MiB, Buffer.alloc(MiB + 1));
+      a.equal(bad.summary.status, 'failed');
+      a.equal(bad.summary.continuation, null);
+      a.deepEqual(bad.summary.error, { code: 'LIMIT_EXCEEDED', retryable: false });
+      a.equal(bad.result.error, 'source_error');
+      a.equal(bad.result.retryable, false);
+    }
+  },
+);

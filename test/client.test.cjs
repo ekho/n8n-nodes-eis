@@ -218,3 +218,52 @@ test('partial on a failed second GET and retry after 429', async () => {
     'complete',
   );
 });
+
+test('byte boundaries require v2 progress and never mask hard, inline or time limits', async () => {
+  const p = { ...region, contractVersion: 2, maxZipMiB: 1 };
+  const size = zip().length;
+  const bytes = (n) => ({ budget: { ...budget(), bytes: n } });
+  const hard = { code: 'LIMIT_EXCEEDED', retryable: false };
+  for (const [input, n, status] of [
+    [region, size, 'partial'],
+    [p, size - 1, 'failed'],
+    [p, 0, 'failed'],
+  ]) {
+    const { s } = await run(input, 2, undefined, bytes(n));
+    a.equal(s.status, status);
+    a.deepEqual(s.error, hard);
+    a.equal(s.continuation, null);
+  }
+  for (const n of [size, size + 1]) {
+    const { s } = await run(p, 2, undefined, bytes(n));
+    a.equal(s.status, 'partial');
+    a.equal(s.error, null);
+    a.equal(s.continuation.nextArchiveIndex, 2);
+  }
+  const oversized = await run(
+    p,
+    2,
+    (x, i) => (i === 4 ? ok(Buffer.alloc(1024 ** 2 + 1)) : undefined),
+    bytes(size + 1),
+  );
+  a.equal(oversized.s.status, 'partial');
+  a.deepEqual(oversized.s.error, hard);
+  a.equal(oversized.s.continuation, null);
+  const ctx = bytes(size);
+  ctx.save = async () => {
+    ctx.budget.deadline = 0;
+  };
+  const expired = await run(p, 2, undefined, ctx);
+  a.deepEqual(expired.s.error, hard);
+  a.equal(expired.s.continuation, null);
+  const { Failure } = require('../dist/src/soap');
+  let saved = 0;
+  const inline = await run(p, 2, undefined, {
+    ...bytes(size * 2),
+    save: async () => {
+      if (saved++) throw new Failure('LIMIT_EXCEEDED');
+    },
+  });
+  a.deepEqual(inline.s.error, hard);
+  a.equal(inline.s.continuation, null);
+});

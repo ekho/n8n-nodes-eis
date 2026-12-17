@@ -36,6 +36,15 @@ export function archivePath(url: string) {
   );
   return m[1];
 }
+// A stream may have no Content-Length. Only report the minimum known size.
+export class ResponseTooLarge extends Failure {
+  constructor(
+    readonly minimumBytes: number,
+    readonly bytesRead = 0,
+  ) {
+    super('LIMIT_EXCEEDED');
+  }
+}
 export type Send = (input: {
   token: string;
   xml?: string;
@@ -87,18 +96,17 @@ export const send: Send = async ({ token, xml, url, limit, signal }) => {
         }
         const chunks: Buffer[] = [];
         let size = 0;
-        const stop = () => {
-          reject(new Failure('LIMIT_EXCEEDED'));
+        const stop = (error: Failure) => {
+          reject(error);
           res.destroy();
         };
-        if (
-          Number(res.headers['content-length']) > limit ||
-          !['identity', undefined].includes(res.headers['content-encoding'])
-        )
-          return stop();
+        if (!['identity', undefined].includes(res.headers['content-encoding']))
+          return stop(new Failure('LIMIT_EXCEEDED'));
+        const length = Number(res.headers['content-length']);
+        if (length > limit) return stop(new ResponseTooLarge(length));
         res.on('data', (b: Buffer) => {
           size += b.length;
-          if (size > limit) return stop();
+          if (size > limit) return stop(new ResponseTooLarge(size, size));
           chunks.push(b);
         });
         res.on('error', () => reject(new Failure('NETWORK', true)));

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Resume v2 at the first unserved ZIP when the aggregate byte budget ends a page. A hard per-file limit or zero progress still fails explicitly.
+
 ## 0.1.0 — 2026-12-17
 
 - Added EIS API credentials, public 44-FZ PRIZ downloads by procurement number and organization region, and ZIP summaries.

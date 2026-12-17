@@ -11,7 +11,7 @@ import {
   selection,
   type Cursor,
 } from './soap';
-import { archivePath, send, type Send } from './transport';
+import { archivePath, ResponseTooLarge, send, type Send } from './transport';
 import { verifyZip } from './zip';
 
 export const MiB = 1024 ** 2;
@@ -67,13 +67,13 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
         : null,
   });
   const { signal, budget: b } = ctx;
-  function guard() {
-    signal?.throwIfAborted();
-    check(Date.now() < b.deadline && b.bytes > 0, 'LIMIT_EXCEEDED');
-  }
   async function exchange(url?: string, initial?: string) {
     for (let attempt = 0; ; attempt++) {
-      guard();
+      signal?.throwIfAborted();
+      check(Date.now() < b.deadline, 'LIMIT_EXCEEDED');
+      const canSplit = url !== undefined && version === 2 && count > 0;
+      if (canSplit && b.bytes === 0) return null;
+      check(b.bytes > 0, 'LIMIT_EXCEEDED');
       const q = url ? undefined : envelope(ctx.token, c, initial);
       const timer = AbortSignal.timeout(Math.min(timeout, Math.max(1, b.deadline - Date.now())));
       const max = url ? Math.min(limit, b.bytes) : 8 * MiB;
@@ -85,8 +85,6 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
           signal: signal ? AbortSignal.any([signal, timer]) : timer,
           limit: max,
         });
-        check(body.length <= max, 'LIMIT_EXCEEDED');
-        if (url) b.bytes -= body.length;
         if (status !== 200) {
           if (q && status >= 500 && body.length) {
             try {
@@ -102,7 +100,9 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
             delay,
           );
         }
+        if (body.length > max) throw new ResponseTooLarge(body.length, body.length);
         if (q) return parse(body, q, requestId);
+        b.bytes -= body.length;
         verifyZip(body);
         return body;
       } catch (e) {
@@ -112,6 +112,11 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
           : e instanceof Failure
             ? e
             : new Failure('NETWORK', true);
+        if (url && f instanceof ResponseTooLarge) b.bytes = Math.max(0, b.bytes - f.bytesRead);
+        // A short remaining budget can split a page, never a hard per-ZIP limit.
+        // Unknown lengths are checked again with a fresh budget on resume.
+        if (canSplit && f instanceof ResponseTooLarge && max < limit && f.minimumBytes <= limit)
+          return null;
         const delay = Math.max(
           url ? 500 : 10000,
           f.delay,
@@ -127,7 +132,7 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
     let initialCount: number | undefined;
     if (params) {
       const res = await exchange(undefined, params);
-      check(!Buffer.isBuffer(res) && res.kind !== 'parts');
+      check(res && !Buffer.isBuffer(res) && res.kind !== 'parts');
       if (res.kind === 'empty') {
         expected = 0;
         return summary('empty');
@@ -138,7 +143,7 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
     const until = Math.min(b.deadline, Date.now() + waitMs);
     for (;;) {
       const res = await exchange();
-      check(!Buffer.isBuffer(res) && res.kind === 'parts');
+      check(res && !Buffer.isBuffer(res) && res.kind === 'parts');
       if (!res.ready) {
         check(!c.manifestSha256, 'MANIFEST_CHANGED');
         if (Date.now() + 10000 >= until) return summary('pending', null, true);
@@ -161,6 +166,7 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
         if (count === page) return summary('partial', null, true);
         const dsUid = ids[i],
           data = await exchange(res.parts.get(dsUid)!);
+        if (data === null) return summary('partial', null, true);
         check(Buffer.isBuffer(data));
         signal?.throwIfAborted();
         await ctx.save(data, {
@@ -178,10 +184,6 @@ export async function collect(p: Record<string, unknown>, ctx: Context) {
   } catch (e) {
     signal?.throwIfAborted();
     if (!(e instanceof Failure)) throw e;
-    return summary(
-      count ? 'partial' : 'failed',
-      e,
-      count > 0 && (e.retryable || e.code === 'LIMIT_EXCEEDED'),
-    );
+    return summary(count ? 'partial' : 'failed', e, count > 0 && e.retryable);
   }
 }
