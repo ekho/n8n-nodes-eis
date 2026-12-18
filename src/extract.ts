@@ -8,7 +8,7 @@ export const extractionBudget = () => ({ bytes: 64 * MiB, nodes: 300000 });
 type Budget = ReturnType<typeof extractionBudget>;
 type Element = IDataObject & { name: string; children: (Element | string)[] };
 
-function document(bytes: Buffer, budget: Budget) {
+function document(bytes: Buffer, budget: Budget, includeXml: boolean) {
   const parser = new SaxesParser({ xmlns: true });
   const stack: Element[] = [];
   let root: Element | undefined;
@@ -16,52 +16,66 @@ function document(bytes: Buffer, budget: Budget) {
     throw new Failure('INVALID_XML');
   });
   parser.on('xmldecl', ({ encoding }) => check(!encoding || /^utf-?8$/i.test(encoding)));
+  let depth = 0;
+  let documentType = '';
+  let numberContainer: string | undefined;
+  let inNumberContainer = false;
+  let seenNumberContainer = false;
+  let inNumber = false;
+  let number: string[] | undefined;
   parser.on('opentag', (tag) => {
-    const attributes = Object.values(tag.attributes).map((a) => ({ name: a.name, value: a.value }));
+    const attributes = Object.values(tag.attributes);
     budget.nodes -= 1 + attributes.length;
-    check(stack.length < 80 && budget.nodes >= 0, 'XML_LIMIT');
-    const element: Element = { name: tag.name, attributes, children: [] };
+    check(++depth <= 80 && budget.nodes >= 0, 'XML_LIMIT');
+
+    // Only the expected direct child of the document body may wrap purchaseNumber.
+    check(!inNumber, 'INVALID_DOCUMENT');
+    if (depth === 1) check(tag.local === 'export', 'INVALID_DOCUMENT');
+    else if (depth === 2) {
+      check(!documentType, 'INVALID_DOCUMENT');
+      documentType = tag.local;
+      if (documentType === 'fcsPurchaseApproval') numberContainer = 'purchase';
+      else if (!documentType.startsWith('fcs')) numberContainer = 'commonInfo';
+    } else if (depth === 3 && tag.local === numberContainer) {
+      check(!seenNumberContainer, 'INVALID_DOCUMENT');
+      seenNumberContainer = inNumberContainer = true;
+    } else if (
+      tag.local === 'purchaseNumber' &&
+      ((depth === 3 && !numberContainer) || (depth === 4 && inNumberContainer))
+    ) {
+      check(!number, 'INVALID_DOCUMENT');
+      inNumber = true;
+      number = [];
+    }
+
+    if (!includeXml) return;
+    const element: Element = {
+      name: tag.name,
+      attributes: attributes.map((a) => ({ name: a.name, value: a.value })),
+      children: [],
+    };
     if (!stack.length) root = element;
     else stack.at(-1)!.children.push(element);
     stack.push(element);
   });
   const write = (value: string) => {
-    if (stack.length) {
-      check(--budget.nodes >= 0, 'XML_LIMIT');
-      stack.at(-1)!.children.push(value);
-    }
+    if (!depth) return;
+    check(--budget.nodes >= 0, 'XML_LIMIT');
+    if (depth === 1) check(!value.trim(), 'INVALID_DOCUMENT');
+    if (inNumber) number!.push(value);
+    if (includeXml) stack.at(-1)!.children.push(value);
   };
   parser.on('text', write);
   parser.on('cdata', write);
   parser.on('closetag', () => {
-    stack.pop();
+    inNumber = false;
+    if (depth === 3) inNumberContainer = false;
+    depth--;
+    if (includeXml) stack.pop();
   });
   parser.write(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).close();
-  const local = (e: Element) => e.name.split(':').at(-1)!;
-  function one(parent: Element, name?: string) {
-    const found = parent.children.filter(
-      (c): c is Element => typeof c !== 'string' && (!name || local(c) === name),
-    );
-    check(found.length === 1, 'INVALID_DOCUMENT');
-    return found[0];
-  }
-  check(
-    root &&
-      local(root) === 'export' &&
-      root.children.every((c) => typeof c !== 'string' || !c.trim()),
-    'INVALID_DOCUMENT',
-  );
-  const body = one(root),
-    documentType = local(body);
-  const number = one(
-    documentType.startsWith('fcs') ? body : one(body, 'commonInfo'),
-    'purchaseNumber',
-  );
-  check(
-    number.children.every((c) => typeof c === 'string'),
-    'INVALID_DOCUMENT',
-  );
-  const purchaseNumber = number.children.join('').trim();
+  check(number, 'INVALID_DOCUMENT');
+  const purchaseNumber = number.join('').trim();
   check(/^\d{19}$/.test(purchaseNumber), 'INVALID_DOCUMENT');
   return { documentType, purchaseNumber, xmlSha256: sha(bytes), xml: root };
 }
@@ -77,12 +91,14 @@ export function extract(
     'INVALID_ARCHIVE',
   );
   const docs: IDataObject[] = [];
+  // Metadata retains no XML tree. Bound parsing per ZIP and keep the shared byte cap.
+  const nodeBudget = options.includeXml || options.includeXmlBase64 ? budget : extractionBudget();
   verifyZip(data, (fileName, bytes) => {
     if (!/\.xml$/i.test(fileName)) return;
     check(/^(?:XML\/)?[^/]+\.xml$/i.test(fileName), 'INVALID_PATH');
     check(bytes.length <= 8 * MiB && (budget.bytes -= bytes.length) >= 0, 'XML_LIMIT');
     try {
-      const { xml, ...fields } = document(bytes, budget);
+      const { xml, ...fields } = document(bytes, nodeBudget, options.includeXml);
       const {
         contractVersion,
         operation,

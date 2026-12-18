@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { zip, uid } = require('./fixtures.cjs');
 const { EisExtract } = require('../dist/nodes/EisExtract/EisExtract.node');
 const { sha } = require('../dist/src/client');
-const { numberOp } = require('../dist/src/soap');
+const { numberOp, regionOp } = require('../dist/src/soap');
 const { extract } = require('../dist/src/extract');
 const number = '0173200001426002612';
 const xml =
@@ -152,6 +152,12 @@ test('CRC, paths, XML structure, encoding and limits fail closed', async () => {
     zip(xml, 'doc.txt'),
     zip('<!DOCTYPE export>' + xml),
     zip(xml.slice(1)),
+    zip(xml.replace('<x:epFoo', 'bad<x:epFoo')),
+    zip(xml.replace('</export>', '<other/></export>')),
+    zip(xml.replace('<a/>', '<commonInfo/>')),
+    zip(xml.replace('</purchaseNumber>', '<child/></purchaseNumber>')),
+    zip(fcs.replace('<purchaseNumber>', '<purchaseNumber/><purchaseNumber>')),
+    zip(fcs.replace(number, '123')),
     zip(xml.replace(number, '123')),
     zip(
       xml.replace('</commonInfo>', '<purchaseNumber>' + number + '</purchaseNumber></commonInfo>'),
@@ -160,9 +166,13 @@ test('CRC, paths, XML structure, encoding and limits fail closed', async () => {
     zip(xml.replace('<a/>', '<x>'.repeat(81) + '</x>'.repeat(81))),
   ]) {
     await a.rejects(run(page(0, data)));
+    await a.rejects(run(page(0, data), [], { includeXml: false }));
   }
   const [part] = page();
-  a.throws(() => extract(part.data, part.json, { bytes: 1, nodes: 100 }), /XML_LIMIT/);
+  const budget = { bytes: Buffer.byteLength(xml), nodes: 100 };
+  const flags = { includeXml: false, includeXmlBase64: false };
+  extract(part.data, part.json, budget, flags);
+  a.throws(() => extract(part.data, part.json, budget, flags), /XML_LIMIT/);
 });
 test('XML bytes include BOM and original line endings, payload flags are independent', async () => {
   const bytes = Buffer.from('\uFEFF' + xml.replace('2</a>', 'Привет\r\n</a>'));
@@ -178,7 +188,20 @@ test('XML bytes include BOM and original line endings, payload flags are indepen
   await a.rejects(run(page(0, zip('<bad/>')), [], { includeXml: false }));
 });
 test('two XML files pair to one ZIP and an unrelated attachment is skipped', async () => {
-  const files = [zip(xml, 'a.xml'), zip('unrelated', 'note.txt'), zip(fcs, 'XML/b.xml')];
+  const data = combine([zip(xml, 'a.xml'), zip('unrelated', 'note.txt'), zip(fcs, 'XML/b.xml')]);
+  const out = await run(page(0, data, 2));
+  a.deepEqual(
+    out.map((i) => i.pairedItem.item),
+    [0, 0, 1],
+  );
+  a.deepEqual(
+    out.map((i) => i.json.fileName),
+    ['a.xml', 'XML/b.xml', undefined],
+  );
+  a.equal(out[2].json.archiveCount, 1);
+});
+
+function combine(files) {
   const local = [],
     central = [];
   let offset = 0;
@@ -195,14 +218,89 @@ test('two XML files pair to one ZIP and an unrelated attachment is skipped', asy
   end.writeUInt16LE(files.length, 10);
   end.writeUInt32LE(Buffer.concat(central).length, 12);
   end.writeUInt32LE(offset, 16);
-  const out = await run(page(0, Buffer.concat([...local, ...central, end]), 2));
-  a.deepEqual(
-    out.map((i) => i.pairedItem.item),
-    [0, 0, 1],
+  return Buffer.concat([...local, ...central, end]);
+}
+
+test('metadata from 209 notifications across three v2 archives exceeds the shared tree budget', async () => {
+  const body = xml
+    .replace('epFoo', 'epNotificationEF2020')
+    .replace('/x:epFoo', '/x:epNotificationEF2020')
+    .replace('<a/>', Array.from({ length: 510 }, (_, i) => '<a i="' + i + '">x</a>').join(''));
+  const archives = [70, 70, 69].map((count) =>
+    combine(Array.from({ length: count }, (_, i) => zip(body, i + '.xml'))),
   );
-  a.deepEqual(
-    out.map((i) => i.json.fileName),
-    ['a.xml', 'XML/b.xml', undefined],
+  const summary = page(0, archives[2], 2, 3, 3)[1];
+  Object.assign(summary.json, { operation: regionOp, archiveCount: 3 });
+  const input = archives.map((data, i) => {
+    const part = page(0, data, 2, i + 1, 3)[0];
+    Object.assign(part.json, { operation: regionOp, requestId: summary.json.requestId });
+    return part;
+  });
+  input.push(summary);
+  const out = await run(input, [], { includeXml: false, includeXmlBase64: false });
+  a.deepEqual(out.pop(), { json: summary.json, pairedItem: { item: 3 } });
+  a.equal(out.length, 209);
+  for (const [i, { json, pairedItem }] of out.entries()) {
+    a.equal(pairedItem.item, Math.floor(i / 70));
+    a.equal(json.purchaseNumber, number);
+    a.equal(json.documentType, 'epNotificationEF2020');
+    a.equal(json.xmlSha256, sha(body));
+    a.equal('xml' in json || 'xmlBase64' in json, false);
+  }
+  await a.rejects(run(input), /XML_LIMIT/);
+  await a.rejects(
+    run(page(0, combine(Array.from({ length: 209 }, (_, i) => zip(body, i + '.xml')))), [], {
+      includeXml: false,
+    }),
+    /XML_LIMIT/,
   );
-  a.equal(out[2].json.archiveCount, 1);
+});
+
+test('metadata ignores nested decoys and joins text and CDATA in the direct number', async () => {
+  for (const source of [fcs, xml]) {
+    const data = zip(
+      source.replace(
+        /<purchaseNumber>.*?<\/purchaseNumber>/,
+        '<other><purchaseNumber>bad</purchaseNumber></other><purchaseNumber>' +
+          number.slice(0, 5) +
+          '<![CDATA[' +
+          number.slice(5) +
+          ']]></purchaseNumber>',
+      ),
+    );
+    const [{ json }] = await run(page(0, data), [], { includeXml: false });
+    a.equal(json.purchaseNumber, number);
+  }
+});
+
+test('fcsPurchaseApproval requires its direct purchase/purchaseNumber in both modes', async () => {
+  const field = `<x:purchaseNumber>${number}</x:purchaseNumber>`;
+  const purchase = `<x:purchase>${field}</x:purchase>`;
+  const approval = (body) =>
+    `<export xmlns:x="urn:test"><x:fcsPurchaseApproval>${body}</x:fcsPurchaseApproval></export>`;
+  for (const includeXml of [true, false]) {
+    const data = zip(approval(`<other>${purchase}</other>${purchase}`));
+    const [{ json }] = await run(page(0, data), [], { includeXml });
+    a.equal(json.documentType, 'fcsPurchaseApproval');
+    a.equal(json.purchaseNumber, number);
+    a.equal('xml' in json, includeXml);
+
+    for (const source of [
+      approval(field),
+      approval(`<commonInfo>${field}</commonInfo>`),
+      approval(`<other>${purchase}</other>`),
+      approval(`<purchase><other>${field}</other></purchase>`),
+      approval(`<purchase/><other>${field}</other>`),
+      approval(`<purchase/>${purchase}`),
+      approval(`<purchase>${field}${field}</purchase>`),
+      approval(purchase.replace(number, '123')),
+      approval(purchase).replaceAll('fcsPurchaseApproval', 'fcsFoo'),
+    ]) {
+      const [part] = page(0, zip(source));
+      a.throws(
+        () => extract(part.data, part.json, { bytes: 4096, nodes: 100 }, { includeXml }),
+        /INVALID_DOCUMENT/,
+      );
+    }
+  }
 });
